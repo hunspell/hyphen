@@ -84,8 +84,10 @@ hnj_strdup (const char *s)
 static void hnj_strchomp(char * s)
 {
   int k = strlen(s);
-  if ((k > 0) && ((*(s+k-1)=='\r') || (*(s+k-1)=='\n'))) *(s+k-1) = '\0';
-  if ((k > 1) && (*(s+k-2) == '\r')) *(s+k-2) = '\0';
+  if ((k > 0) && ((*(s+k-1)=='\r') || (*(s+k-1)=='\n'))) {
+    *(s+k-1) = '\0';
+    if ((k > 1) && (*(s+k-2) == '\r')) *(s+k-2) = '\0';
+  }
 }
 
 /* a little bit of a hash table implementation. This simply maps strings
