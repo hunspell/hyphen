@@ -1141,12 +1141,12 @@ static int hnj_hyphen_hyph_depth(HyphenDict *dict, const char *word, int word_si
                 prep_word[word_size + 1] = '.';
                 prep_word[word_size + 2] = '\0';
             }
+            for (j = 0; j < sub_size; j++) {
+                hnj_free(rep2[j]);
+                rep2[j] = NULL;
+            }
         }
         begin = i + 1;
-        for (j = 0; j < word_size; j++) {
-            hnj_free(rep2[j]);
-            rep2[j] = NULL;
-        }
      }
 
      /* non-compound */
