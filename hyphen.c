@@ -96,43 +96,44 @@ static void hnj_strchomp(char * s)
 typedef struct _HashTab HashTab;
 typedef struct _HashEntry HashEntry;
 
-/* A cheap, but effective, hack. */
-#define HASH_SIZE 31627
+/* initial number of buckets, a power of two; the table grows with its content */
+#define HASH_MIN_SIZE 1024
 
 struct _HashTab {
-  HashEntry *entries[HASH_SIZE];
+  HashEntry **entries;
+  unsigned int size;
+  unsigned int count;
 };
 
 struct _HashEntry {
   HashEntry *next;
   char *key;
+  unsigned int hash;
   int val;
 };
 
-/* a char* hash function from ASU - adapted from Gtk+ */
+/* 32-bit FNV-1a */
 static unsigned int
 hnj_string_hash (const char *s)
 {
-  const char *p;
-  unsigned int h=0, g;
-  for(p = s; *p != '\0'; p += 1) {
-    h = ( h << 4 ) + *p;
-    if ( ( g = h & 0xf0000000 ) ) {
-      h = h ^ (g >> 24);
-      h = h ^ g;
-    }
-  }
-  return h /* % M */;
+  const unsigned char *p;
+  unsigned int h = 2166136261u;
+  for (p = (const unsigned char *) s; *p != '\0'; p++)
+    h = ((h ^ *p) * 16777619u) & 0xffffffffu;
+  return h;
 }
 
 static HashTab *
 hnj_hash_new (void)
 {
   HashTab *hashtab;
-  int i;
+  unsigned int i;
 
   hashtab = (HashTab *) hnj_malloc (sizeof(HashTab));
-  for (i = 0; i < HASH_SIZE; i++)
+  hashtab->size = HASH_MIN_SIZE;
+  hashtab->count = 0;
+  hashtab->entries = (HashEntry **) hnj_malloc (hashtab->size * sizeof(HashEntry *));
+  for (i = 0; i < hashtab->size; i++)
     hashtab->entries[i] = NULL;
 
   return hashtab;
@@ -141,10 +142,10 @@ hnj_hash_new (void)
 static void
 hnj_hash_free (HashTab *hashtab)
 {
-  int i;
+  unsigned int i;
   HashEntry *e, *next;
 
-  for (i = 0; i < HASH_SIZE; i++)
+  for (i = 0; i < hashtab->size; i++)
     for (e = hashtab->entries[i]; e; e = next)
       {
 	next = e->next;
@@ -152,18 +153,47 @@ hnj_hash_free (HashTab *hashtab)
 	hnj_free (e);
       }
 
+  hnj_free (hashtab->entries);
   hnj_free (hashtab);
+}
+
+/* double the number of buckets, so that the chains stay short */
+static void
+hnj_hash_grow (HashTab *hashtab)
+{
+  unsigned int i, size = hashtab->size * 2;
+  HashEntry **entries;
+  HashEntry *e, *next;
+
+  entries = (HashEntry **) hnj_malloc (size * sizeof(HashEntry *));
+  for (i = 0; i < size; i++)
+    entries[i] = NULL;
+  for (i = 0; i < hashtab->size; i++)
+    for (e = hashtab->entries[i]; e; e = next)
+      {
+	next = e->next;
+	e->next = entries[e->hash & (size - 1)];
+	entries[e->hash & (size - 1)] = e;
+      }
+  hnj_free (hashtab->entries);
+  hashtab->entries = entries;
+  hashtab->size = size;
 }
 
 /* assumes that key is not already present! */
 static void
 hnj_hash_insert (HashTab *hashtab, const char *key, int val)
 {
-  int i;
+  unsigned int i;
   HashEntry *e;
 
-  i = hnj_string_hash (key) % HASH_SIZE;
+  if (hashtab->count >= hashtab->size)
+    hnj_hash_grow (hashtab);
+  hashtab->count++;
+
   e = (HashEntry *) hnj_malloc (sizeof(HashEntry));
+  e->hash = hnj_string_hash (key);
+  i = e->hash & (hashtab->size - 1);
   e->next = hashtab->entries[i];
   e->key = hnj_strdup (key);
   e->val = val;
@@ -174,11 +204,11 @@ hnj_hash_insert (HashTab *hashtab, const char *key, int val)
 static int
 hnj_hash_lookup (HashTab *hashtab, const char *key)
 {
-  int i;
+  unsigned int h;
   HashEntry *e;
-  i = hnj_string_hash (key) % HASH_SIZE;
-  for (e = hashtab->entries[i]; e; e = e->next)
-    if (!strcmp (key, e->key))
+  h = hnj_string_hash (key);
+  for (e = hashtab->entries[h & (hashtab->size - 1)]; e; e = e->next)
+    if (e->hash == h && !strcmp (key, e->key))
       return e->val;
   return -1;
 }
@@ -242,7 +272,7 @@ get_state_str (int state, int level)
   int i;
   HashEntry *e;
 
-  for (i = 0; i < HASH_SIZE; i++)
+  for (i = 0; i < (int) global[level]->size; i++)
     for (e = global[level]->entries[i]; e; e = e->next)
       if (e->val == state)
 	return e->key;
@@ -563,7 +593,7 @@ for (k = 0; k < 2; k++) {
 */
 
   /* put in the fallback states */
-  for (i = 0; i < HASH_SIZE; i++)
+  for (i = 0; i < (int) hashtab->size; i++)
     for (e = hashtab->entries[i]; e; e = e->next)
       {
 	if (*(e->key)) for (j = 1; 1; j++)
@@ -577,7 +607,7 @@ for (k = 0; k < 2; k++) {
 	  dict[k]->states[e->val].fallback_state = state_num;
       }
 #ifdef VERBOSE
-  for (i = 0; i < HASH_SIZE; i++)
+  for (i = 0; i < (int) hashtab->size; i++)
     for (e = hashtab->entries[i]; e; e = e->next)
       {
 	printf ("%d string %s state %d, fallback=%d\n", i, e->key, e->val,
